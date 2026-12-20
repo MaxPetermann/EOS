@@ -39,6 +39,7 @@ class TestIngress:
             return client.get("/eosdash/about", headers=headers).text
 
         assert f"{INGRESS}/eosdash/footer" in link(**{"X-Ingress-Path": INGRESS})
+        assert f"{INGRESS}/eosdash/footer" in link(**{"X-Forwarded-Prefix": INGRESS})
         assert "hassio_ingress" not in link()
         assert "evil" not in link(**{"X-Ingress-Path": "//evil.example/"})
         assert context.request_url_for("footer") == "/eosdash/footer"
@@ -234,7 +235,7 @@ class TestLanguagePreference:
             )
             landing = client.get(
                 response.headers["location"],
-                headers={"X-Ingress-Path": ingress, "Accept-Language": "en"},
+                headers={"X-Forwarded-Prefix": ingress + "/", "Accept-Language": "en"},
             )
             sibling = client.get("/", headers={"Accept-Language": "en"})
         assert response.status_code == 303
@@ -250,6 +251,8 @@ class TestLanguagePreference:
         assert 'id="dashboard-language"' in landing.text
         assert f'href="{ingress}/"' in landing.text
         assert 'action="eosdash/language"' in landing.text
+        assert "https://akkudoktor-eos.readthedocs.io/" in landing.text
+        assert ":8503/docs" not in landing.text
         assert sibling.headers["content-language"] == "en"
 
     def test_unsupported_language_does_not_set_cookie(self, client):

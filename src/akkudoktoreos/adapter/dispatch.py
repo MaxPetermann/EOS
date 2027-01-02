@@ -7,7 +7,11 @@ from typing import Any
 import pandas as pd
 
 from akkudoktoreos.adapter.adapterabc import instruction_payload
-from akkudoktoreos.core.emplan import DDBCInstruction, EnergyManagementInstruction, EnergyManagementPlan
+from akkudoktoreos.core.emplan import (
+    DDBCInstruction,
+    EnergyManagementInstruction,
+    EnergyManagementPlan,
+)
 from akkudoktoreos.core.ems import EnergyManagement, EnergyManagementStage
 from akkudoktoreos.utils.datetimeutil import DateTime, compare_datetimes, to_datetime
 

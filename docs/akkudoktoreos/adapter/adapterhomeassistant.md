@@ -219,9 +219,10 @@ The `selected_resources` attribute lists the configured device instructions. An 
 devices were selected. If devices are listed but `instructions` is empty, the plan has no active
 instruction for those devices at the time of the snapshot.
 
-The snapshot describes the active plan. A scheduled appliance remains in it during a dispatch
-that only sends battery and EV instructions. This does not confirm that a physical appliance is
-running. The `next_instruction_at` attribute shows the next start of a selected instruction
+The snapshot describes the active plan. A dispatch that only sends battery and EV instructions
+retains the appliance entries last published during a full dispatch of the same plan, while those
+entries stay valid. It does not publish a new appliance instruction. An expired or missing entry
+is not a command to stop an appliance. The `next_instruction_at` attribute shows the next start of a selected instruction
 within the plan, if any. It is informational. Use only currently valid instructions to control
 devices, and check the age and expiry as shown below.
 

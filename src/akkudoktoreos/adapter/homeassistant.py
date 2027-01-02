@@ -23,6 +23,7 @@ from akkudoktoreos.config.homeassistantaccess import (
     homeassistant_api,
 )
 from akkudoktoreos.core.coreabc import documentation_mode, get_adapter
+from akkudoktoreos.core.emplan import DDBCInstruction, EnergyManagementPlan
 from akkudoktoreos.core.ems import EnergyManagementStage
 from akkudoktoreos.core.pydantic import PydanticBaseModel
 from akkudoktoreos.utils.datetimeutil import to_datetime
@@ -407,6 +408,8 @@ class HomeAssistantAdapter(AdapterProvider):
     # (monotonic expiry, entity IDs) of the last request for the entity IDs.
     _entity_ids_cache: Optional[_EntityIdsCache] = PrivateAttr(default=None)
     _entity_ids_lock: threading.Lock = PrivateAttr(default_factory=threading.Lock)
+    _appliance_snapshot_plan: EnergyManagementPlan | None = PrivateAttr(default=None)
+    _appliance_snapshot: dict[str, dict[str, Any]] = PrivateAttr(default_factory=dict)
 
     @classmethod
     @override
@@ -1045,6 +1048,7 @@ class HomeAssistantAdapter(AdapterProvider):
         # Last: its requests must not delay the other entities, e.g. by a timeout.
         if self.config.adapter.homeassistant.publish_plan_status:
             plan = self.ems.plan()
+            timed_dispatch = self.ems.stage() == EnergyManagementStage.INSTRUCTION_DISPATCH
             try:
                 available = await self._request(self._plan_status_entity_available)
                 if not available:
@@ -1058,13 +1062,43 @@ class HomeAssistantAdapter(AdapterProvider):
                         for entity_id in self.config.adapter.homeassistant.device_instruction_entity_ids
                         or []
                     }
-                    # The snapshot describes the plan, even when dispatch sends only some of it.
-                    state, attributes = plan_status(plan, to_datetime(in_timezone="UTC"), resources)
+                    previous_appliances = None
+                    if timed_dispatch:
+                        previous_appliances = (
+                            self._appliance_snapshot
+                            if plan is self._appliance_snapshot_plan
+                            else {}
+                        )
+                    state, attributes = plan_status(
+                        plan,
+                        to_datetime(in_timezone="UTC"),
+                        resources,
+                        previous_appliances=previous_appliances,
+                    )
                     attributes[PLAN_STATUS_OWNER_KEY] = PLAN_STATUS_OWNER_VALUE
                     await self._request(
                         self.set_entity_state, PLAN_STATUS_ENTITY_ID, state, attributes
                     )
+                    if not timed_dispatch:
+                        appliances = (
+                            {
+                                item.resource_id
+                                for item in plan.instructions
+                                if isinstance(item, DDBCInstruction)
+                            }
+                            if plan is not None
+                            else set()
+                        )
+                        self._appliance_snapshot_plan = plan
+                        self._appliance_snapshot = {
+                            resource: item
+                            for resource, item in attributes.get("instructions", {}).items()
+                            if resource in appliances
+                        }
             except HomeAssistantUnreachable:
                 raise
             except Exception as e:
                 logger.error("Cannot publish Home Assistant plan status: {}", e)
+        else:
+            self._appliance_snapshot_plan = None
+            self._appliance_snapshot = {}

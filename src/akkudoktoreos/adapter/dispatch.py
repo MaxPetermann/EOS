@@ -30,7 +30,11 @@ def _before(first: DateTime, second: DateTime) -> bool:
 
 
 def plan_status(
-    plan: EnergyManagementPlan | None, now: DateTime, resources: set[str]
+    plan: EnergyManagementPlan | None,
+    now: DateTime,
+    resources: set[str],
+    *,
+    previous_appliances: dict[str, dict[str, Any]] | None = None,
 ) -> tuple[str, dict[str, Any]]:
     """Return a bounded plan and its selected active instructions as one snapshot.
 
@@ -38,6 +42,8 @@ def plan_status(
         plan: Plan to publish, if available.
         now: Time at which the snapshot was taken.
         resources: Resource IDs explicitly selected for publication.
+        previous_appliances: During an instruction-only dispatch, the appliance
+            entries published by the last full dispatch of this same plan.
 
     Returns:
         Plan status and attributes. Consumers must enforce a maximum snapshot age and
@@ -88,6 +94,8 @@ def plan_status(
             min(upcoming, key=lambda date: date.timestamp()), as_string=True, in_timezone="UTC"
         )
     for instruction in plan.get_active_instructions(now):
+        if previous_appliances is not None and isinstance(instruction, DDBCInstruction):
+            continue
         if instruction.resource_id not in resources:
             continue
         payload = instruction_payload(instruction)
@@ -115,6 +123,13 @@ def plan_status(
             ),
             "valid_until": to_datetime(end, as_string=True, in_timezone="UTC"),
         }
+    for resource, item in (previous_appliances or {}).items():
+        if (
+            resource in resources
+            and not _before(now, to_datetime(item["valid_from"]))
+            and _before(now, to_datetime(item["valid_until"]))
+        ):
+            attributes["instructions"][resource] = item
     return "active", attributes
 
 

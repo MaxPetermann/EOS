@@ -1366,36 +1366,71 @@ class TestHomeAssistantAdapterDispatch:
         )
 
     @pytest.mark.asyncio
-    async def test_plan_status_keeps_appliances_filtered_from_dispatch(self, adapter, config_eos):
+    async def test_timed_plan_status_preserves_valid_run_without_publishing_new_appliance_command(
+        self, adapter, config_eos
+    ):
         ad, set_state = adapter
         config_eos.adapter.homeassistant.publish_plan_status = True
         config_eos.adapter.homeassistant.device_instruction_entity_ids = [
-            "sensor.eos_battery1", "sensor.eos_appliance1"
+            "sensor.eos_battery1",
+            "sensor.eos_appliance1",
         ]
-        now = to_datetime(in_timezone="UTC")
+        now = to_datetime("2027-01-01T10:00:00Z", in_timezone="UTC")
         instructions: list[EnergyManagementInstruction] = [
             FRBCInstruction(
-                id="battery1@start", actuator_id="a", execution_time=now.subtract(minutes=1),
-                operation_mode_id="IDLE", operation_mode_factor=0,
+                id="battery1@start",
+                actuator_id="a",
+                execution_time=now.subtract(minutes=1),
+                operation_mode_id="IDLE",
+                operation_mode_factor=0,
             ),
             DDBCInstruction(
-                id="appliance1@start", actuator_id="a", execution_time=now.subtract(minutes=1),
-                operation_mode_id="RUN", operation_mode_factor=1,
+                id="appliance1@start",
+                actuator_id="a",
+                execution_time=now.subtract(minutes=1),
+                operation_mode_id="RUN",
+                operation_mode_factor=1,
+            ),
+            DDBCInstruction(
+                id="appliance1@stop",
+                actuator_id="a",
+                execution_time=now.add(minutes=2),
+                operation_mode_id="OFF",
+                operation_mode_factor=0,
             ),
         ]
         ad.ems.plan.return_value = EnergyManagementPlan(
-            id="p", generated_at=now.subtract(minutes=1), valid_until=now.add(minutes=5),
+            id="p",
+            generated_at=now.subtract(minutes=1),
+            valid_until=now.add(minutes=5),
             instructions=instructions,
         )
-        ad.ems.stage.return_value = EnergyManagementStage.INSTRUCTION_DISPATCH
-        await ad.update_data()
-        status = next(
-            item for item in set_state.call_args_list
-            if item.args[0] == "sensor.akkudoktor_eos_plan_status"
-        )
-        assert set(status.args[2]["instructions"]) == {"battery1", "appliance1"}
-        assert status.args[2]["instructions"]["appliance1"]["mode"] == "run"
-        assert not any(item.args[0] == "sensor.eos_appliance1" for item in set_state.call_args_list)
+
+        async def dispatch(stage, minute):
+            timestamp = now.add(minutes=minute)
+            ad.ems.stage.return_value = stage
+            set_state.reset_mock()
+            with (
+                patch("akkudoktoreos.adapter.homeassistant.to_datetime", return_value=timestamp),
+                patch("akkudoktoreos.core.emplan.to_datetime", return_value=timestamp),
+            ):
+                await ad.update_data()
+            status = next(
+                item for item in set_state.call_args_list
+                if item.args[0] == "sensor.akkudoktor_eos_plan_status"
+            )
+            if stage == EnergyManagementStage.INSTRUCTION_DISPATCH:
+                assert not any(
+                    item.args[0] == "sensor.eos_appliance1" for item in set_state.call_args_list
+                )
+            return status.args[2]["instructions"]
+
+        full = EnergyManagementStage.CONTROL_DISPATCH
+        timed = EnergyManagementStage.INSTRUCTION_DISPATCH
+        assert (await dispatch(full, 0))["appliance1"]["mode"] == "run"
+        assert (await dispatch(timed, 1))["appliance1"]["mode"] == "run"
+        assert set(await dispatch(timed, 2)) == {"battery1"}
+        assert (await dispatch(full, 2))["appliance1"]["mode"] == "off"
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(

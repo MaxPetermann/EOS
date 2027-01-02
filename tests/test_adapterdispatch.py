@@ -18,6 +18,7 @@ from akkudoktoreos.core.emplan import (
     EnergyManagementPlan,
     FRBCInstruction,
 )
+from akkudoktoreos.core.ems import EnergyManagementStage
 from akkudoktoreos.core.pydantic import PydanticDateTimeDataFrame
 from akkudoktoreos.utils.datetimeutil import to_datetime
 
@@ -144,6 +145,12 @@ class TestActiveSolutionValues:
         json.dumps(values, allow_nan=False)
         assert to_datetime(values["date_time"], in_timezone="UTC").minute == 0
 
+    def test_no_values_between_two_runs(self):
+        """They contain the operation modes of the home appliances, which only a run changes."""
+        ems = _ems()
+        ems.stage.return_value = EnergyManagementStage.INSTRUCTION_DISPATCH
+        assert active_solution_values(ems) == {}
+
     def test_outdated_solution(self):
         assert active_solution_values(_ems(valid_until=to_datetime().subtract(minutes=1))) == {}
 
@@ -197,6 +204,9 @@ class TestActiveInstructionStates:
                 {"operation_mode_factor": 0.0, "peak_shaving_threshold_w": 4000.0},
             ),
         }
+        # Between two runs a home appliance (DDBC) gets nothing: it may still be running.
+        ems.stage.return_value = EnergyManagementStage.INSTRUCTION_DISPATCH
+        assert set(active_instruction_states(ems)) == {"ev11"}
 
     def test_no_plan(self):
         ems = MagicMock()

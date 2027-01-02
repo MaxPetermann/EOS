@@ -1387,11 +1387,8 @@ class TestHomeAssistantAdapterDispatch:
             id="p", generated_at=now.subtract(minutes=1), valid_until=now.add(minutes=5),
             instructions=instructions,
         )
-        with patch(
-            "akkudoktoreos.adapter.homeassistant.active_instruction_states",
-            return_value={"battery1": ("idle", {"operation_mode_factor": 0})},
-        ):
-            await ad.update_data()
+        ad.ems.stage.return_value = EnergyManagementStage.INSTRUCTION_DISPATCH
+        await ad.update_data()
         status = next(
             item for item in set_state.call_args_list
             if item.args[0] == "sensor.akkudoktor_eos_plan_status"
@@ -1401,8 +1398,13 @@ class TestHomeAssistantAdapterDispatch:
         assert not any(item.args[0] == "sensor.eos_appliance1" for item in set_state.call_args_list)
 
     @pytest.mark.asyncio
-    async def test_writes_configured_entities(self, adapter):
+    @pytest.mark.parametrize(
+        "stage",
+        [EnergyManagementStage.CONTROL_DISPATCH, EnergyManagementStage.INSTRUCTION_DISPATCH],
+    )
+    async def test_writes_configured_entities(self, adapter, stage):
         ad, set_state = adapter
+        ad.ems.stage.return_value = stage
         await ad.update_data()
         assert set_state.call_args_list == [
             call("sensor.eos_costs_amt", 0.5),
